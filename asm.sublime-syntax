@@ -2,17 +2,14 @@
 ---
 version: 2
 scope: source.asm
-
-file_extensions:
-  - s
-  - asm
-  - goasm
+file_extensions: [s, asm, goasm]
 
 variables:
   comment_line_begin: (?://|;)
   comment_block_begin: /\*
   comment_block_end: \*/
   comment_directive: \b[[:alpha:]_-][[:alnum:]_-]*\b
+  md_heading: (?:\s*((#+)\s+.*?)(?={{eol}}|{{comment_block_end}}))
 
   quote_single: \'
   quote_double: \"
@@ -48,9 +45,9 @@ contexts:
       scope: comment.line.preface.goasm
       captures:
         1: punctuation.definition.comment.begin.goasm
-      set: any
+      push: any
     - match: ''
-      set: any
+      push: any
 
   comment:
     - include: comment-line
@@ -115,7 +112,7 @@ contexts:
     - include: comment-heading
 
   comment-heading-pop:
-    - match: \s*((#+)\s+.*?)(?={{eol}}|{{comment_block_end}})
+    - match: '{{md_heading}}'
       captures:
         1: entity.name.section.asm markup.heading
         2: punctuation.definition.heading.begin.asm
@@ -123,7 +120,7 @@ contexts:
     - include: now-pop
 
   comment-heading:
-    - match: ^\s*((#+)\s+.*?)(?={{eol}}|{{comment_block_end}})
+    - match: '{{md_heading}}'
       captures:
         1: entity.name.section.asm markup.heading
         2: punctuation.definition.heading.begin.asm
@@ -172,7 +169,7 @@ contexts:
       pop: false
     - match: \(
       scope: punctuation.section.parens.begin.asm
-      set: paren-inner
+      push: paren-inner
 
   paren-inner:
     - meta_scope: meta.parens.asm
@@ -190,7 +187,7 @@ contexts:
       pop: false
     - match: \[
       scope: punctuation.section.brackets.begin.asm
-      set: bracket-inner
+      push: bracket-inner
 
   bracket-inner:
     - meta_scope: meta.brackets.asm
@@ -208,7 +205,7 @@ contexts:
       pop: false
     - match: \{
       scope: punctuation.section.braces.begin.asm
-      set: brace-inner
+      push: brace-inner
 
   brace-inner:
     - meta_scope: meta.braces.asm
@@ -248,7 +245,7 @@ contexts:
     # The capturing parens allow us to backreference this via `\1`.
     - match: '({{quote_single}}+)'
       scope: string.quoted.other.asm punctuation.definition.string.begin.asm
-      set: [str-single-meta, str-pop]
+      push: [str-single-meta, str-pop]
 
   str-single-meta:
     - meta_content_scope: string.quoted.single.asm
@@ -269,7 +266,7 @@ contexts:
   str-double-fenced:
     - match: '({{quote_double}}+)'
       scope: string.quoted.double.asm punctuation.definition.string.begin.asm
-      set: [str-double-meta, str-pop]
+      push: [str-double-meta, str-pop]
 
   str-double-meta:
     - meta_content_scope: string.quoted.double.asm
@@ -289,7 +286,7 @@ contexts:
   str-backtick-fenced:
     - match: '({{quote_backtick}}+)'
       scope: string.quoted.other.asm punctuation.definition.string.begin.asm
-      set: [str-backtick-meta, str-pop]
+      push: [str-backtick-meta, str-pop]
 
   str-backtick-meta:
     - meta_content_scope: string.quoted.other.asm
@@ -355,11 +352,11 @@ contexts:
     - include: num-dec
 
   num-hex-implicit:
-    - match: (?i){{int_hex}}(?!\S)
+    - match: (?i){{int_hex}}(?![{{ident_chars}}])
       scope: constant.numeric.asm
 
   num-dec:
-    - match: (?i)({{num_pre}})?([+-])?{{int_dec}}(?:(\.){{int_dec}})?(?:({{exponent}}){{int_dec}})?
+    - match: (?i)({{num_pre}})?([+-])?{{int_dec}}(?:(\.){{int_dec}})?(?:({{exponent}}){{int_dec}})?(?![{{ident_chars}}])
       scope: constant.numeric.asm
       captures:
         1: storage.modifier.asm
@@ -403,7 +400,22 @@ contexts:
     - include: ident-any
 
   ident-label:
-    - match: '^\s*({{ident_lax}})\s*(:)'
+    - include: ident-label-digits
+    - include: ident-label-word
+
+  ident-label-digits:
+    # When the label is numeric, limiting the length is a heuristic for
+    # differentiating local labels like `1:`, which are low-numbered,
+    # from addresses followed by `:` which appear in LLVM disassembly,
+    # such as `100000688:` or what have you.
+    - match: '^\s*(\d{1,4})\s*(:)'
+      scope: meta.label.asm
+      captures:
+        1: entity.name.label.asm
+        2: punctuation.definition.label.asm
+
+  ident-label-word:
+    - match: '^\s*({{ident_strict}})\s*(:)'
       scope: meta.label.asm
       captures:
         1: entity.name.label.asm
@@ -433,7 +445,7 @@ contexts:
       scope: variable.function.asm
 
   ident-decl-text:
-    - match: (?i)(TEXT)\b
+    - match: (?i)(TEXT)\b(?=\s+\S)
       scope: keyword.declaration.function.asm
       push: ident-decl-text-pop
 
